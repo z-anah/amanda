@@ -25,7 +25,7 @@ export function FeaturesSection() {
   ]
 
   return (
-    <section className="py-24 px-4 bg-secondary/30">
+    <section id="product" className="py-24 px-4 bg-secondary/30">
       <div className="max-w-5xl mx-auto">
         <div className="text-center mb-16 space-y-4">
           <h2 className="text-3xl md:text-4xl lg:text-5xl text-balance font-weight: 300">

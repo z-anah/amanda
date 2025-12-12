@@ -1,6 +1,6 @@
 "use client"
 
-import React, { useState, useCallback } from "react"
+import React, { useState, useCallback, useEffect, useRef } from "react"
 import { SiteHeader } from "@/components/site-header"
 import { SiteFooter } from "@/components/site-footer"
 import { Button } from "@/components/ui/button"
@@ -27,12 +27,14 @@ import {
 } from "@xyflow/react"
 import "@xyflow/react/dist/style.css"
 import { MiniCard, MiniCardContent } from "@/components/ui/mini-card"
+import { useWorkflowStore } from "@/lib/workflow-store"
+import { Plus } from "lucide-react"
 
 // Custom workflow node with project theme
-function ThemedWorkflowNode({ data, selected }: NodeProps) {
+function AmandaNode({ data, selected }: NodeProps) {
   return (
     <div
-      className={`bg-card border-2 rounded-lg w-[400px] p-4 shadow-md transition-all ${
+      className={`bg-card border-2 rounded-lg w-[400px] p-4 shadow-md transition-all min-h-[70px] ${
         selected ? "border-primary ring-2 ring-primary/20" : "border-border"
       }`}
     >
@@ -57,53 +59,143 @@ function ThemedWorkflowNode({ data, selected }: NodeProps) {
   )
 }
 
-const nodeTypes: NodeTypes = { workflowNode: ThemedWorkflowNode }
+// Remove workflowElements and dropdown, just a button
+function AddStepNode({ data }: NodeProps) {
+  return (
+    <div className="bg-card/50 border-2 border-dashed border-muted-foreground/30 rounded-lg w-[400px] p-4 transition-all hover:border-primary/50 hover:bg-card/80">
+      <Handle
+        type="target"
+        position={Position.Top}
+        className="!w-3 !h-3 !bg-muted-foreground/50 !border-2 !border-background !rounded-full !-top-1.5"
+      />
+      <Button
+        variant="outline"
+        className="w-full border-dashed border-muted-foreground/50 text-muted-foreground hover:text-foreground hover:border-primary"
+        onClick={() => (data.onAddNode as (template: { title: string; description: string }) => void)({ title: "[Your Title]", description: "[Your Description]" })}
+      >
+        <Plus className="w-4 h-4 mr-2" />
+        Add Step
+      </Button>
+    </div>
+  )
+}
 
-const workflowElements = [
-  {
-    title: "Basic Step",
-    description: "A simple workflow step",
-    template: { title: "New Step", description: "Describe what this step does" },
-  },
-  {
-    title: "Decision Point",
-    description: "A branching decision",
-    template: { title: "Decision: Choose Path", description: "Make a decision based on conditions" },
-  },
-  {
-    title: "Data Processing",
-    description: "Process or transform data",
-    template: { title: "Process Data", description: "Transform, validate, or manipulate data" },
-  },
-  {
-    title: "User Input",
-    description: "Collect information from user",
-    template: { title: "Get User Input", description: "Collect required information from the user" },
-  },
-]
+const nodeTypes: NodeTypes = { workflowNode: AmandaNode, addStepNode: AddStepNode }
 
-const initialNodes: Node[] = [
-  {
-    id: "1",
-    position: { x: 400, y: 100 },
-    data: { step: 1, title: "Sample Step 1", description: "This is the first step in your workflow" },
-    type: "workflowNode",
-  },
-  {
-    id: "2",
-    position: { x: 400, y: 250 },
-    data: { step: 2, title: "Sample Step 2", description: "This is the second step in your workflow" },
-    type: "workflowNode",
-  },
-]
-const initialEdges: Edge[] = [{ id: "e1-2", source: "1", target: "2", type: "default" }]
+const ADD_NODE_ID = "add-step-node"
 
 export default function FlowDemoPage() {
-  const [nodes, setNodes] = useState<Node[]>(initialNodes)
-  const [edges, setEdges] = useState<Edge[]>(initialEdges)
-  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null)
+  // Add state for workflow title
+  const [workflowTitle, setWorkflowTitle] = useState("[Workflow Title]")
 
-  const selectedNode = nodes.find((n) => n.id === selectedNodeId)
+  // Resizable panel state
+  const [leftWidth, setLeftWidth] = useState(288) // 72 * 4 = 288px (w-72)
+  const [rightWidth, setRightWidth] = useState(500)
+  const [isResizing, setIsResizing] = useState<"left" | "right" | null>(null)
+  const containerRef = useRef<HTMLDivElement>(null)
+
+  // Handle mouse move for resizing
+  useEffect(() => {
+    const handleMouseMove = (e: MouseEvent) => {
+      if (!isResizing || !containerRef.current) return
+
+      const containerRect = containerRef.current.getBoundingClientRect()
+
+      if (isResizing === "left") {
+        const newWidth = e.clientX - containerRect.left
+        setLeftWidth(Math.max(300, Math.min(500, newWidth)))
+      } else if (isResizing === "right") {
+        const newWidth = containerRect.right - e.clientX
+        setRightWidth(Math.max(400, Math.min(700, newWidth)))
+      }
+    }
+
+    const handleMouseUp = () => {
+      setIsResizing(null)
+    }
+
+    if (isResizing) {
+      document.addEventListener("mousemove", handleMouseMove)
+      document.addEventListener("mouseup", handleMouseUp)
+      document.body.style.cursor = "col-resize"
+      document.body.style.userSelect = "none"
+    }
+
+    return () => {
+      document.removeEventListener("mousemove", handleMouseMove)
+      document.removeEventListener("mouseup", handleMouseUp)
+      document.body.style.cursor = ""
+      document.body.style.userSelect = ""
+    }
+  }, [isResizing])
+
+  // Helper to get workflow nodes (excluding add-node)
+  const getWorkflowNodes = (allNodes: Node[]) => allNodes.filter((n) => n.id !== ADD_NODE_ID)
+
+  // Helper to create the add-step node
+  const createAddNode = (yPosition: number, onAddNode: (template: { title: string; description: string }) => void): Node => ({
+    id: ADD_NODE_ID,
+    type: "addStepNode",
+    position: { x: 400, y: yPosition },
+    data: { onAddNode }, // Remove workflowElements from data
+    selectable: false,
+    draggable: false,
+  })
+
+  const [nodes, setNodes] = useState<Node[]>([])
+  const [edges, setEdges] = useState<Edge[]>([])
+  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null)
+  const workflowData = useWorkflowStore((state) => state.workflowData)
+
+  // Initialize nodes from workflowData
+  useEffect(() => {
+    if (!workflowData?.data || workflowData.data.length === 0) return
+
+    const workflowNodes: Node[] = workflowData.data.map((item, index) => ({
+      id: String(index + 1),
+      position: { x: 400, y: 100 + index * 150 },
+      data: { step: item.step, title: item.title, description: item.description },
+      type: "workflowNode",
+    }))
+
+    const lastNode = workflowNodes[workflowNodes.length - 1]
+    const addNodeY = lastNode ? lastNode.position.y + 150 : 100
+
+    const addNode = createAddNode(addNodeY, handleAddNode)
+    setNodes([...workflowNodes, addNode])
+
+    // Create edges between workflow nodes
+    const newEdges: Edge[] = []
+    for (let i = 0; i < workflowNodes.length - 1; i++) {
+      newEdges.push({
+        id: `e${workflowNodes[i].id}-${workflowNodes[i + 1].id}`,
+        source: workflowNodes[i].id,
+        target: workflowNodes[i + 1].id,
+        type: "default",
+      })
+    }
+
+    // Connect last node to add-node
+    if (lastNode) {
+      newEdges.push({
+        id: `e${lastNode.id}-${ADD_NODE_ID}`,
+        source: lastNode.id,
+        target: ADD_NODE_ID,
+        type: "default",
+        style: { strokeDasharray: "5,5", opacity: 0.5 },
+      })
+    }
+    setEdges(newEdges)
+  }, [workflowData])
+
+  // Log workflow data from store for testing
+  useEffect(() => {
+    if (workflowData) {
+      console.log("[workflow-builder] Workflow data from store:", workflowData)
+    }
+  }, [workflowData])
+
+  const selectedNode = nodes.find((n) => n.id === selectedNodeId && n.id !== ADD_NODE_ID)
   const selectedNodeConfig = selectedNode ? selectedNode.data : null
 
   // Node/edge change handlers
@@ -120,29 +212,74 @@ export default function FlowDemoPage() {
     []
   )
 
-  // Add node
-  const handleAddNode = (nodeData: { title: string; description: string }) => {
-    const newId = (Math.max(0, ...nodes.map((n) => parseInt(n.id))) + 1).toString()
-    const position = { x: 400, y: 100 + nodes.length * 150 }
-    const newNode: Node = {
-      id: newId,
-      type: "workflowNode",
-      position,
-      data: { step: nodes.length + 1, ...nodeData },
-    }
-    setNodes([...nodes, newNode])
-    if (nodes.length > 0) {
-      setEdges([
-        ...edges,
-        {
-          id: `e${nodes[nodes.length - 1].id}-${newId}`,
-          source: nodes[nodes.length - 1].id,
-          target: newId,
-          type: "default",
-        },
-      ])
-    }
-  }
+  // Add node - insert before add-step-node
+  const handleAddNode = useCallback((nodeData: { title: string; description: string }) => {
+    setNodes((currentNodes) => {
+      const workflowNodes = getWorkflowNodes(currentNodes)
+      const newId = (Math.max(0, ...workflowNodes.map((n) => parseInt(n.id))) + 1).toString()
+      const position = { x: 400, y: 100 + workflowNodes.length * 150 }
+
+      const newNode: Node = {
+        id: newId,
+        type: "workflowNode",
+        position,
+        data: { step: workflowNodes.length + 1, ...nodeData },
+      }
+
+      // Update add-node position
+      const addNodeY = position.y + 150
+      const updatedAddNode = createAddNode(addNodeY, handleAddNode)
+
+      return [...workflowNodes, newNode, updatedAddNode]
+    })
+
+    setEdges((currentEdges) => {
+      setNodes((currentNodes) => {
+        const workflowNodes = getWorkflowNodes(currentNodes)
+        const newEdges: Edge[] = []
+
+        // Create edges between workflow nodes
+        for (let i = 0; i < workflowNodes.length - 1; i++) {
+          newEdges.push({
+            id: `e${workflowNodes[i].id}-${workflowNodes[i + 1].id}`,
+            source: workflowNodes[i].id,
+            target: workflowNodes[i + 1].id,
+            type: "default",
+          })
+        }
+
+        // Connect last workflow node to add-node
+        if (workflowNodes.length > 0) {
+          const lastNode = workflowNodes[workflowNodes.length - 1]
+          newEdges.push({
+            id: `e${lastNode.id}-${ADD_NODE_ID}`,
+            source: lastNode.id,
+            target: ADD_NODE_ID,
+            type: "default",
+            style: { strokeDasharray: "5,5", opacity: 0.5 },
+          })
+        }
+
+        setEdges(newEdges)
+        return currentNodes
+      })
+      return currentEdges
+    })
+  }, [])
+
+  // Update add-node with latest handler when nodes change
+  useEffect(() => {
+    setNodes((currentNodes) => {
+      const hasAddNode = currentNodes.some((n) => n.id === ADD_NODE_ID)
+      if (!hasAddNode) return currentNodes
+
+      return currentNodes.map((n) =>
+        n.id === ADD_NODE_ID
+          ? { ...n, data: { ...n.data, onAddNode: handleAddNode } }
+          : n
+      )
+    })
+  }, [handleAddNode])
 
   // Update node config
   const handleUpdateNodeConfig = (newConfig: Record<string, unknown>) => {
@@ -153,32 +290,60 @@ export default function FlowDemoPage() {
     )
   }
 
-  // Delete node
+  // Delete node - updated to maintain add-node
   const handleDeleteNode = (nodeId: string) => {
-    const filteredNodes = nodes.filter((n) => n.id !== nodeId)
+    if (nodeId === ADD_NODE_ID) return // Prevent deleting add-node
+
+    const workflowNodes = getWorkflowNodes(nodes).filter((n) => n.id !== nodeId)
+
     // Reposition and renumber steps
-    const newNodes = filteredNodes.map((n, i) => ({
+    const newWorkflowNodes = workflowNodes.map((n, i) => ({
       ...n,
       position: { x: 400, y: 100 + i * 150 },
       data: { ...n.data, step: i + 1 },
     }))
-    setNodes(newNodes)
+
+    // Update add-node position
+    const addNodeY = newWorkflowNodes.length > 0
+      ? newWorkflowNodes[newWorkflowNodes.length - 1].position.y + 150
+      : 100
+    const updatedAddNode = createAddNode(addNodeY, handleAddNode)
+
+    setNodes([...newWorkflowNodes, updatedAddNode])
+
     // Recreate edges
     const newEdges: Edge[] = []
-    for (let i = 0; i < newNodes.length - 1; i++) {
+    for (let i = 0; i < newWorkflowNodes.length - 1; i++) {
       newEdges.push({
-        id: `e${newNodes[i].id}-${newNodes[i + 1].id}`,
-        source: newNodes[i].id,
-        target: newNodes[i + 1].id,
+        id: `e${newWorkflowNodes[i].id}-${newWorkflowNodes[i + 1].id}`,
+        source: newWorkflowNodes[i].id,
+        target: newWorkflowNodes[i + 1].id,
         type: "default",
       })
     }
+
+    // Connect to add-node
+    if (newWorkflowNodes.length > 0) {
+      const lastNode = newWorkflowNodes[newWorkflowNodes.length - 1]
+      newEdges.push({
+        id: `e${lastNode.id}-${ADD_NODE_ID}`,
+        source: lastNode.id,
+        target: ADD_NODE_ID,
+        type: "default",
+        style: { strokeDasharray: "5,5", opacity: 0.5 },
+      })
+    }
+
     setEdges(newEdges)
     setSelectedNodeId(null)
   }
 
-  // Node click
-  const handleNodeClick = (nodeId: string) => setSelectedNodeId(nodeId)
+  // Node click - prevent selecting add-node
+  const handleNodeClick = (nodeId: string) => {
+    if (nodeId !== ADD_NODE_ID) {
+      setSelectedNodeId(nodeId)
+    }
+  }
   const handleCanvasClick = () => setSelectedNodeId(null)
 
   // Header actions
@@ -186,7 +351,7 @@ export default function FlowDemoPage() {
   const handleSubmit = () => alert("Workflow submitted!")
   const handlePreview = () => alert("Preview mode activated!")
 
-  const nodeCount = nodes.length
+  const nodeCount = getWorkflowNodes(nodes).length
   const statusText = selectedNode
     ? `Selected: ${selectedNode.data.title}`
     : `${nodeCount} nodes in workflow`
@@ -198,7 +363,15 @@ export default function FlowDemoPage() {
       {/* Action Bar */}
       <div className="border-b bg-card/50 backdrop-blur supports-[backdrop-filter]:bg-card/60">
         <div className="flex h-14 items-center justify-between px-8">
-          <h1 className="text-xl font-bold text-foreground">Flow Demo</h1>
+          {/* Editable workflow title */}
+          <input
+            type="text"
+            value={workflowTitle}
+            onChange={e => setWorkflowTitle(e.target.value)}
+            className="text-xl font-bold text-foreground outline-none bg-transparent border-none p-0 m-0 w-auto"
+            style={{ width: `${Math.max(12, workflowTitle.length + 2)}ch` }}
+            aria-label="Workflow Title"
+          />
           <div className="flex gap-3">
             <Button variant="outline" onClick={handleSave}>
               Save
@@ -212,26 +385,41 @@ export default function FlowDemoPage() {
       </div>
 
       {/* Main Content */}
-      <div className="flex-1 flex relative">
+      <div className="flex-1 flex relative" ref={containerRef}>
         {/* Left Menu */}
-        <aside className="w-72 border-r bg-card p-5 overflow-y-auto">
-          <h3 className="text-xl md:text-2xl">Workflow Elements</h3>
-          <p className="text-muted-foreground leading-relaxed">Click to add element</p>
-          <div className="flex flex-col gap-2 mt-4">
-            {workflowElements.map((el) => (
-              <MiniCard
-                key={el.title}
-                className="cursor-pointer hover:bg-accent hover:border-primary transition-colors py-2"
-                onClick={() => handleAddNode(el.template)}
-              >
-                <MiniCardContent>
-                  <div className="font-medium">{el.title}</div>
-                  <div className="text-xs text-muted-foreground">{el.description}</div>
-                </MiniCardContent>
-              </MiniCard>
-            ))}
-          </div>
+        <aside
+          className="border-r bg-card p-5 overflow-y-auto flex-shrink-0"
+          style={{ width: leftWidth }}
+        >
+          <form
+            className="flex flex-col gap-4"
+            onSubmit={e => {
+              e.preventDefault()
+              // You can handle the submit logic here
+              alert("Submitted!")
+            }}
+          >
+            <div>
+              <label className="block font-semibold text-sm mb-1 text-foreground" htmlFor="name-input">
+                Name
+              </label>
+              <Input id="name-input" type="text" placeholder="Enter your name" required />
+            </div>
+            <div>
+              <label className="block font-semibold text-sm mb-1 text-foreground" htmlFor="email-input">
+                Email
+              </label>
+              <Input id="email-input" type="email" placeholder="Enter your email" required />
+            </div>
+            <Button type="submit">Submit</Button>
+          </form>
         </aside>
+
+        {/* Left Resize Handle */}
+        <div
+          className="w-1 hover:w-1.5 bg-transparent hover:bg-primary/50 cursor-col-resize transition-all flex-shrink-0"
+          onMouseDown={() => setIsResizing("left")}
+        />
 
         {/* Canvas */}
         <div className="flex-1 bg-muted/30">
@@ -255,11 +443,22 @@ export default function FlowDemoPage() {
           </ReactFlow>
         </div>
 
+        {/* Right Resize Handle */}
+        {selectedNodeId && selectedNodeConfig && (
+          <div
+            className="w-1 hover:w-1.5 bg-transparent hover:bg-primary/50 cursor-col-resize transition-all flex-shrink-0"
+            onMouseDown={() => setIsResizing("right")}
+          />
+        )}
+
         {/* Right Inspector */}
         {selectedNodeId && selectedNodeConfig && (
-          <aside className="w-80 border-l bg-card flex flex-col">
+          <aside
+            className="border-l bg-card flex flex-col flex-shrink-0"
+            style={{ width: rightWidth }}
+          >
             <div className="flex justify-between items-center p-5 border-b">
-              <h2 className="text-lg font-bold text-foreground">Node Inspector</h2>
+              <h3 className="text-xl md:text-2xl">Edit Step</h3>
               <button
                 className="text-2xl text-muted-foreground hover:text-foreground transition-colors"
                 onClick={handleCanvasClick}
